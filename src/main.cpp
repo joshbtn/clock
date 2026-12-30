@@ -24,6 +24,10 @@
 // DST Rules Version for firmware compatibility checks
 #define DST_RULES_VERSION 2
 
+#define DS3231_I2C_ADDRESS 0x68
+#define DS3231_STATUS_REGISTER 0x0F
+#define DS3231_OSF_BIT 0x80
+
 TM1637Display display(CLK_PIN, DIO_PIN);
 RTC_DS3231 rtc;
 
@@ -72,7 +76,23 @@ const uint8_t NUM_TIMEZONES = sizeof(timezones) / sizeof(timezones[0]);
 bool dstActive = false;
 uint8_t tzId = 0; // Default UTC
 bool rtcDateValid = true;
+bool rtcDatePendingSync = false;
 // (DateTime functions are now in datetime.h / datetime.cpp)
+
+bool clearRtcLostPower() {
+  Wire.beginTransmission(DS3231_I2C_ADDRESS);
+  Wire.write(DS3231_STATUS_REGISTER);
+  if (Wire.endTransmission(false) != 0 ||
+      Wire.requestFrom((uint8_t)DS3231_I2C_ADDRESS, (uint8_t)1) != 1) {
+    return false;
+  }
+
+  uint8_t status = Wire.read();
+  Wire.beginTransmission(DS3231_I2C_ADDRESS);
+  Wire.write(DS3231_STATUS_REGISTER);
+  Wire.write(status & (uint8_t)~DS3231_OSF_BIT);
+  return Wire.endTransmission() == 0;
+}
 
 // Helper: Get timezone UTC offset in hours
 int8_t getTimezoneOffset(uint8_t id) {
@@ -261,6 +281,11 @@ void handleSerial() {
         int h, m, s;
         if (sscanf(buf + 1, "%d,%d,%d", &h, &m, &s) == 3 &&
             h >= 0 && h <= 23 && m >= 0 && m <= 59 && s >= 0 && s <= 59) {
+          if (!rtcDateValid && !rtcDatePendingSync) {
+            Serial.println("ERR:T date sync required");
+            return;
+          }
+
           // Convert local time to UTC
           int8_t offset = getTimezoneOffset(tzId);
           if (dstActive) offset += 1;
@@ -279,12 +304,22 @@ void handleSerial() {
           DateTime now = rtc.now();
           DateTime adjustedDate = now + TimeSpan((int32_t)dayDelta * 86400L);
           rtc.adjust(DateTime(adjustedDate.year(), adjustedDate.month(), adjustedDate.day(), (uint8_t)utcHour, m, s));
+
+          if (!rtcDateValid && rtcDatePendingSync && clearRtcLostPower()) {
+            rtcDateValid = true;
+            rtcDatePendingSync = false;
+          }
+
           checkAndApplyDST();
           updateDisplay();
-          Serial.print("OK:T");
-          Serial.print(h); Serial.print(":");
-          Serial.print(m); Serial.print(":");
-          Serial.println(s);
+          if (rtcDateValid) {
+            Serial.print("OK:T");
+            Serial.print(h); Serial.print(":");
+            Serial.print(m); Serial.print(":");
+            Serial.println(s);
+          } else {
+            Serial.println("ERR:T date sync and RTC status reset required");
+          }
         } else {
           Serial.println("ERR:T expected h,m,s");
         }
@@ -296,7 +331,7 @@ void handleSerial() {
             m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 2026 && y <= 2035) {
           DateTime now = rtc.now();
           rtc.adjust(DateTime(y, m, d, now.hour(), now.minute(), now.second()));
-          rtcDateValid = true;
+          if (!rtcDateValid) rtcDatePendingSync = true;
           checkAndApplyDST();  // Recalculate DST status with new date
           updateDisplay();
           Serial.print("OK:D");
