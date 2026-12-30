@@ -69,7 +69,6 @@ const Timezone timezones[] = {
 const uint8_t NUM_TIMEZONES = sizeof(timezones) / sizeof(timezones[0]);
 
 // Runtime state
-DateTime lastDateCheck;
 bool dstActive = false;
 uint8_t tzId = 0; // Default UTC
 // (DateTime functions are now in datetime.h / datetime.cpp)
@@ -95,6 +94,9 @@ bool currentlyDim = false;
 // Main DST check: dispatches to the appropriate algorithm based on timezone ID
 void checkAndApplyDST() {
   DateTime now = rtc.now();
+  int8_t localOffset = getTimezoneOffset(tzId);
+  if (dstActive) localOffset += 1;
+  DateTime localNow = now + TimeSpan((int32_t)localOffset * 3600L);
   
   // Get the DST rule type for the current timezone
   uint8_t dstRule = DST_RULE_NONE;
@@ -108,19 +110,19 @@ void checkAndApplyDST() {
   // Apply the appropriate DST algorithm
   switch (dstRule) {
     case DST_RULE_USA_CANADA:
-      dstActive = isDSTActive_USA_Canada(now.year(), now.month(), now.day());
+      dstActive = isDSTActive_USA_Canada(localNow.year(), localNow.month(), localNow.day());
       break;
     case DST_RULE_UK_EU:
-      dstActive = isDSTActive_UK(now.year(), now.month(), now.day());
+      dstActive = isDSTActive_UK(localNow.year(), localNow.month(), localNow.day());
       break;
     case DST_RULE_AUSTRALIA:
-      dstActive = isDSTActive_Australia(now.year(), now.month(), now.day());
+      dstActive = isDSTActive_Australia(localNow.year(), localNow.month(), localNow.day());
       break;
     case DST_RULE_NEW_ZEALAND:
-      dstActive = isDSTActive_NewZealand(now.year(), now.month(), now.day());
+      dstActive = isDSTActive_NewZealand(localNow.year(), localNow.month(), localNow.day());
       break;
     case DST_RULE_BRAZIL:
-      dstActive = isDSTActive_Brazil(now.year(), now.month(), now.day());
+      dstActive = isDSTActive_Brazil(localNow.year(), localNow.month(), localNow.day());
       break;
     default:
       dstActive = false;
@@ -182,45 +184,6 @@ void updateDisplay() {
 }
 
 
-
-// Auto-increment date if 24 hours have passed
-static unsigned long lastMillis = 0;
-void autoIncrementDate() {
-  unsigned long currentMillis = millis();
-  
-  // Check if ~24 hours (86400000ms) have elapsed
-  if (currentMillis - lastMillis >= 86400000UL) {
-    lastMillis = currentMillis;
-    
-    DateTime now = rtc.now();
-    
-    // Increment date by 1 day
-    // RTClib doesn't have a built-in increment, so we use adjust with nextDay logic
-    uint16_t day = now.day() + 1;
-    uint8_t month = now.month();
-    uint16_t year = now.year();
-    
-    // Simple day overflow (doesn't account for days per month, but good enough)
-    uint8_t daysInMonth[] = {0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    
-    // Check for leap year
-    if ((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)) {
-      daysInMonth[2] = 29;
-    }
-    
-    if (day > daysInMonth[month]) {
-      day = 1;
-      month++;
-      if (month > 12) {
-        month = 1;
-        year++;
-      }
-    }
-    
-    rtc.adjust(DateTime(year, month, day, now.hour(), now.minute(), now.second()));
-    checkAndApplyDST();
-  }
-}
 
 // Check if current time is within dim period (handles midnight wrap-around)
 bool isInDimPeriod(uint8_t currentHour, uint8_t currentMinute) {
@@ -291,12 +254,20 @@ void handleSerial() {
           if (dstActive) offset += 1;
           int16_t utcHour = h - offset;
           
-          // Handle day wrap (we'll keep same date for simplicity)
-          if (utcHour < 0) utcHour += 24;
-          if (utcHour >= 24) utcHour -= 24;
-          
+          int8_t dayDelta = 0;
+          while (utcHour < 0) {
+            utcHour += 24;
+            dayDelta--;
+          }
+          while (utcHour >= 24) {
+            utcHour -= 24;
+            dayDelta++;
+          }
+
           DateTime now = rtc.now();
-          rtc.adjust(DateTime(now.year(), now.month(), now.day(), (uint8_t)utcHour, m, s));
+          DateTime adjustedDate = now + TimeSpan((int32_t)dayDelta * 86400L);
+          rtc.adjust(DateTime(adjustedDate.year(), adjustedDate.month(), adjustedDate.day(), (uint8_t)utcHour, m, s));
+          checkAndApplyDST();
           updateDisplay();
           Serial.print("OK:T");
           Serial.print(h); Serial.print(":");
@@ -313,7 +284,6 @@ void handleSerial() {
             m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 2026 && y <= 2035) {
           DateTime now = rtc.now();
           rtc.adjust(DateTime(y, m, d, now.hour(), now.minute(), now.second()));
-          lastDateCheck = rtc.now();
           checkAndApplyDST();  // Recalculate DST status with new date
           updateDisplay();
           Serial.print("OK:D");
@@ -530,9 +500,6 @@ void setup() {
     Serial.println(DST_RULES_VERSION);
   }
   
-  // Initialize date checking for auto-increment
-  lastDateCheck = rtc.now();
-  
   // Check initial DST status
   checkAndApplyDST();
   
@@ -571,12 +538,10 @@ void setup() {
 
 void loop() {
   handleSerial();
+  checkAndApplyDST();
   
   // Check and apply scheduled brightness
   checkScheduledBrightness();
-  
-  // Auto-increment date every 24 hours
-  autoIncrementDate();
   
   updateDisplay();
   delay(500);

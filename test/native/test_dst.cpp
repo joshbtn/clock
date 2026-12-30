@@ -296,6 +296,12 @@ void test_isDSTActive_Brazil_summer(void) {
   TEST_ASSERT_TRUE(isDSTActive_Brazil(2026, 1, 15));
 }
 
+void test_isDSTActive_Brazil_crossYearRegression(void) {
+  // Regression: cross-year months must remain active during DST season.
+  TEST_ASSERT_TRUE(isDSTActive_Brazil(2026, 11, 30));
+  TEST_ASSERT_TRUE(isDSTActive_Brazil(2027, 1, 1));
+}
+
 void test_isDSTActive_Brazil_februaryTransition(void) {
   // February 2026: 3rd Sunday is February 15
   // Before 3rd Sunday: DST active
@@ -374,6 +380,7 @@ void main(void) {
   // Brazil DST tests
   RUN_TEST(test_isDSTActive_Brazil_octoberTransition);
   RUN_TEST(test_isDSTActive_Brazil_summer);
+  RUN_TEST(test_isDSTActive_Brazil_crossYearRegression);
   RUN_TEST(test_isDSTActive_Brazil_februaryTransition);
   RUN_TEST(test_isDSTActive_Brazil_winter);
   

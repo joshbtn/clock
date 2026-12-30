@@ -4,7 +4,7 @@
 
 The clock uses **algorithm-based DST** instead of static lookup tables. This means the Arduino firmware calculates DST transitions on-the-fly based on region rules, eliminating the need to upload 40-byte DST tables and support future rule changes indefinitely.
 
-**Key principle:** The browser sends only the timezone ID (0-12) to the Arduino. The Arduino uses that ID to determine which DST algorithm to apply.
+**Key principle:** The browser sends local date/time plus a timezone ID to the Arduino. The Arduino stores UTC in the RTC and uses the timezone ID to determine which DST algorithm to apply.
 
 ---
 
@@ -174,7 +174,7 @@ uint8_t getDayOfWeek(uint16_t year, uint8_t month, uint8_t day) {
   uint16_t h = (q + ((13 * (m + 1)) / 5) + k + (k / 4) + (j / 4) - (2 * j)) % 7;
   // Zeller returns 0=Sat, 1=Sun, 2=Mon, ...
   // Convert to: 0=Sun, 1=Mon, ..., 6=Sat
-  return (h + 5) % 7;
+  return (h + 6) % 7;
 }
 ```
 
@@ -259,7 +259,7 @@ Firmware:
 ### Serial Command: Timezone Change
 
 ```
-Browser sends:  Z<tz_id>   (0-12)
+Browser sends:  Z<tz_id>   (0-20)
 
 Firmware:
 1. Validate tz_id (must be 0 to NUM_TIMEZONES-1)
@@ -269,16 +269,10 @@ Firmware:
 5. Send OK response with timezone name
 ```
 
-### Automatic Date Increment
+### Runtime DST Recalculation
 
-Every 24 hours (~86,400,000 ms), the firmware:
-```
-1. Increment RTC date by 1 day
-2. Handle month/year overflow
-3. Call checkAndApplyDST()
-   - Recalculate DST status for the new date
-   - This handles DST transitions correctly
-```
+The DS3231 RTC tracks date/time continuously in hardware.  
+On each loop, the firmware recalculates DST from current RTC time and timezone settings before display/schedule logic.
 
 ---
 
@@ -286,7 +280,7 @@ Every 24 hours (~86,400,000 ms), the firmware:
 
 ### Timezone Selection Process
 
-1. **User selects timezone** from dropdown (ID 0-12)
+1. **User selects timezone** from dropdown (ID 0-20)
 2. **Local state updates:**
    - Timezone display shows name (from `timezoneConfig`)
    - DST rule display shows rule type (usa/uk/none)
@@ -439,13 +433,13 @@ Su Mo Tu We Th Fr Sa
 ## Testing Checklist
 
 - [ ] Firmware compiles without errors
-- [ ] Device accepts `Z<id>` commands for all 13 timezones (0-12)
+- [ ] Device accepts `Z<id>` commands for all configured timezones (currently 0-20)
 - [ ] Device responds with `OK:Z<id>` and `DBG:TZ <name>`
 - [ ] DST algorithm correctly identifies spring transition (2nd Sunday March for USA)
 - [ ] DST algorithm correctly identifies fall transition (1st Sunday November for USA)
 - [ ] No-DST timezones (0, 8, 11, 12) never report `dstActive = true`
 - [ ] DST status updates when date is changed via `D` command
-- [ ] DST status persists correctly after auto-date-increment
+- [ ] DST status remains correct as RTC date advances without manual date incrementing
 
 ---
 

@@ -147,7 +147,7 @@ bool isDSTActive_Brazil(uint16_t year, uint8_t month, uint8_t day) {
   }
   
   // November-January: DST active
-  if (month > 10 && month < 2) {
+  if (month > 10 || month < 2) {
     return true;
   }
   
