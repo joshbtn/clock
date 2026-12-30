@@ -60,9 +60,9 @@ const Timezone timezones[] = {
   {13, -9, "Samoa",               DST_RULE_NONE},
   {14,  1, "EU Central",          DST_RULE_UK_EU},
   {15,  2, "EU Eastern",          DST_RULE_UK_EU},
-  {16,-10, "Australia Sydney",    DST_RULE_AUSTRALIA},
-  {17, -9, "Australia Adelaide",  DST_RULE_AUSTRALIA},
-  {18, -8, "Australia Perth",     DST_RULE_NONE},
+  {16, 10, "Australia Sydney",    DST_RULE_AUSTRALIA},
+  {17,  9, "Australia Adelaide",  DST_RULE_AUSTRALIA},
+  {18,  8, "Australia Perth",     DST_RULE_NONE},
   {19, 12, "New Zealand",         DST_RULE_NEW_ZEALAND},
   {20, -3, "Brazil Sao Paulo",    DST_RULE_BRAZIL}
 };
@@ -71,6 +71,7 @@ const uint8_t NUM_TIMEZONES = sizeof(timezones) / sizeof(timezones[0]);
 // Runtime state
 bool dstActive = false;
 uint8_t tzId = 0; // Default UTC
+bool rtcDateValid = true;
 // (DateTime functions are now in datetime.h / datetime.cpp)
 
 // Helper: Get timezone UTC offset in hours
@@ -93,6 +94,11 @@ bool currentlyDim = false;
 
 // Main DST check: dispatches to the appropriate algorithm based on timezone ID
 void checkAndApplyDST() {
+  if (!rtcDateValid) {
+    dstActive = false;
+    return;
+  }
+
   DateTime now = rtc.now();
   int8_t localOffset = getTimezoneOffset(tzId);
   if (dstActive) localOffset += 1;
@@ -131,6 +137,12 @@ void checkAndApplyDST() {
 }
 
 void updateDisplay() {
+  if (!rtcDateValid) {
+    const uint8_t invalidTime[4] = {0x40, 0xC0, 0x40, 0x40};
+    display.setSegments(invalidTime, 4, 0);
+    return;
+  }
+
   DateTime now = rtc.now();  // RTC stores UTC
   
   // Calculate local time from UTC + timezone offset + DST
@@ -203,7 +215,7 @@ bool isInDimPeriod(uint8_t currentHour, uint8_t currentMinute) {
 
 // Check schedule and apply brightness if needed
 void checkScheduledBrightness() {
-  if (!scheduleEnabled) {
+  if (!scheduleEnabled || !rtcDateValid) {
     return;
   }
   
@@ -284,6 +296,7 @@ void handleSerial() {
             m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 2026 && y <= 2035) {
           DateTime now = rtc.now();
           rtc.adjust(DateTime(y, m, d, now.hour(), now.minute(), now.second()));
+          rtcDateValid = true;
           checkAndApplyDST();  // Recalculate DST status with new date
           updateDisplay();
           Serial.print("OK:D");
@@ -473,8 +486,13 @@ void setup() {
   Serial.begin(9600);
   Wire.begin();
   rtc.begin();
+
+  rtcDateValid = !rtc.lostPower();
   
   Serial.println("DBG:Boot");
+  if (!rtcDateValid) {
+    Serial.println("DBG:RTC_LOST_POWER");
+  }
   Serial.print("DBG:DST_RULES_VERSION=");
   Serial.println(DST_RULES_VERSION);
 
